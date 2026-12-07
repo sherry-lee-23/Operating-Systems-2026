@@ -21,6 +21,10 @@
 
 - 测试请求 `brk(base - PGSIZE)`，即"只比下界低一页"，正好压在边界之外
   （既不是远低于下界，也不是恰好等于下界），是能触发检查的最"贴身"的非法值。
+- **哨兵冲突**：`brk(0)` 在本实现中表示"查询堆顶"，不是合法写入值。当
+  `heap_base == 0x1000` 时 `base - PGSIZE == 0`，会退化成一次查询并返回
+  `heap_top`（而不是 `-1`）。因此测试在 `base - PGSIZE == 0` 时改用
+  `base - 1`，保证非法值严格小于 `heap_base` 且不等于查询哨兵。
 - 同时验证反面：**恰好等于 `heap_base` 的查询（`brk(0)`）应正常返回**，
   说明边界本身没有被错误地排除掉。
 
@@ -55,7 +59,8 @@ MMAP_END ~ TRAPFRAME   用户栈预留
 | 步骤 | 预期串口输出 | 说明 |
 |---|---|---|
 | `brk(0)` 查询 | `sys_brk: query heap_top = 0x0000000000001000, heap_base = 0x0000000000001000` | 查询返回值 = `heap_base` |
-| `brk(base - PGSIZE)` | `sys_brk: invalid heap_top = 0x0000000000000000 (heap_base = 0x0000000000001000, MMAP_BEGIN = 0x...)` | 命中 `new_heap_top < heap_base` 分支，返回 `(uint64)-1` |
+| `brk(base - PGSIZE)`（`base > PGSIZE`） | `sys_brk: invalid heap_top = 0x... (heap_base = 0x..., MMAP_BEGIN = 0x...)` | 命中 `new_heap_top < heap_base` 分支，返回 `(uint64)-1` |
+| `brk(base - 1)`（`base == PGSIZE` 时退化） | `sys_brk: invalid heap_top = 0x0000000000000fff (heap_base = 0x0000000000001000, MMAP_BEGIN = 0x...)` | 同上；避开 `brk(0)` 查询哨兵 |
 | 再次 `brk(0)` | `sys_brk: query heap_top = 0x0000000000001000 ...` | 被拒绝的请求**没有**改动 `heap_top`（仍等于 `base`） |
 | `SYS_copyout` + `SYS_copyin` | `sys_copyin: 1 2 3 4 5 ` | 代码页 / 用户数组所在栈页均可正常读写 |
 | `SYS_copyinstr` | `sys_copyinstr: still alive` | 代码段中的字符串常量仍可读 |
@@ -65,7 +70,7 @@ MMAP_END ~ TRAPFRAME   用户栈预留
 
 ```text
 sys_brk: query heap_top = 0x0000000000001000, heap_base = 0x0000000000001000
-sys_brk: invalid heap_top = 0x0000000000000000 (heap_base = 0x0000000000001000, MMAP_BEGIN = 0x...)
+sys_brk: invalid heap_top = 0x0000000000000fff (heap_base = 0x0000000000001000, MMAP_BEGIN = 0x...)
 sys_brk: query heap_top = 0x0000000000001000, heap_base = 0x0000000000001000
 sys_copyin: 1 2 3 4 5
 sys_copyinstr: still alive
@@ -75,7 +80,7 @@ sys_copyinstr: still alive
 说明边界检查失效（该分支在正确实现下永远不会执行）。
 
 > 说明：`%x` 走的既有 `printf` 实现用 `va_arg(ap, int)` 取值，只显示低 32 位地址，
-> 因此 `0x1000` / `0x0` 这类小值显示为 `0x0000000000001000` / `0x0000000000000000`；
+> 因此 `0x1000` / `0xfff` 这类小值显示为 `0x0000000000001000` / `0x0000000000000fff`；
 > 大地址（如 `MMAP_BEGIN`）只保证低 32 位正确，不影响本测试判定。
 
 ## 4. 如何运行
@@ -119,13 +124,13 @@ Spec 第 4 节要求"自主测试必须覆盖一个边界"，并在 D2 中明确
 
 ## 6. 断言依据（为什么这样就能证明）
 
-- 若实现**没有**检查 `heap_base`：`sys_brk` 会接受 `base - PGSIZE`，
-  `uvm_heap_ungrow` 释放 `[ALIGN_UP(0), ALIGN_UP(0x1000))` = `[0, 0x1000)`
-  ——也就是**代码页所在的第 0 页**，`pmem_free` 归还物理页并清 PTE。
-  紧接着的 `syscall(SYS_copyout, L)` 需要实例化/执行用户代码，
-  取指即触发 13 号异常；因为本实验不做"非法地址"的缺页回填，
-  `trap_user_handler` 会打印 `unexpected exception` 并 `panic`。
-  ⇒ **只要后续三次 ecall 正常返回，就证明代码页没有被解除映射。**
+- 若实现**没有**检查 `heap_base`：`sys_brk(base - 1)` 会把这个非法值当作新堆顶返回，
+  于是 `r != -1`，显式反证分支立即打印 `FAIL: brk accepted below heap_base`。
+- 需要说明：本分支 `heap_base == 0x1000`，非法值 `0xfff` 与 `heap_top` 同属第 0 页，
+  `uvm_heap_ungrow` 的释放区间 `[ALIGN_UP(0xfff), ALIGN_UP(0x1000))` 为空，
+  因此**即使缺少检查也不会真的释放代码页**。本测试的契约证据是
+  “返回值为 `-1` 且 `heap_top` 不变”；后面的 ecall 只是回归证明代码/数据页未被破坏。
+  若镜像超过一页、`heap_base > PGSIZE`，`base - PGSIZE` 才会真正覆盖镜像页。
 - `FAIL: brk accepted below heap_base` 是显式反证分支：
   返回值不是 `-1` 就说明检查缺失（等价于"接受了非法请求"）。
 - 第二次 `brk(0)` 与 `base` 比较，验证"拒绝"是**无副作用**的拒绝

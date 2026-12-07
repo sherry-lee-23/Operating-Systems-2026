@@ -3,7 +3,7 @@
 int main()
 {
     int L[5];
-    char *s = "stage5 ok";
+    char *s = "hello, world";
     syscall(SYS_copyout, L);
     syscall(SYS_copyin, L, 5);
     syscall(SYS_copyinstr, s);

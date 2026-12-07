@@ -20,8 +20,14 @@ int main()
     /* 1. 查询当前堆顶: 进程刚创建、尚未 brk 过, heap_top 应等于 heap_base */
     long long base = syscall(SYS_brk, 0);
 
-    /* 2. 请求把堆顶降到 heap_base 以下(低一页), 预期被拒绝并返回 -1 */
-    long long r = syscall(SYS_brk, base - PGSIZE);
+    /* 2. 请求把堆顶降到 heap_base 以下(低一页), 预期被拒绝并返回 -1
+     *    注意: brk(0) 是"查询"哨兵; 当 heap_base 恰好是一页(0x1000)时,
+     *    base - PGSIZE == 0, 只会触发查询而不是非法请求。
+     *    因此非法值必须非 0: 优先低一页, 退化时低 1 字节。 */
+    long long bad = base - PGSIZE;
+    if (bad == 0)
+        bad = base - 1;
+    long long r = syscall(SYS_brk, bad);
     if (r != -1)
     {
         /* 预期走不到这里: 说明内核没有用 heap_base 做下界检查 */
