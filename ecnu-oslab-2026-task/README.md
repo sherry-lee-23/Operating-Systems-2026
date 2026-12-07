@@ -14,8 +14,8 @@
 - [x] [prompts.md](./prompts.md)：包含 3 次关键 AI 协作摘要。
 - [x] [tests/official-test-1.png](./tests/official-test-1.png)：用户/内核数据迁移。
 - [x] [tests/official-test-2-01.png](./tests/official-test-2-01.png) / [tests/official-test-2-02.png](./tests/official-test-2-02.png)：堆与用户栈。
-- [x] [tests/official-test-3.png](./tests/official-test-3.png)：mmap 节点池。
-- [x] [tests/official-test-4.png](./tests/official-test-4.png)：mmap/munmap 全部阶段。
+- [x] [tests/official-test-3-01.png](./tests/official-test-3-01.png) / [tests/official-test-3-02.png](./tests/official-test-3-02.png) / [tests/official-test-3-03.png](./tests/official-test-3-03.png)：mmap 节点池。
+- [x] [tests/official-test-4-01.png](./tests/official-test-4-01.png) / [tests/official-test-4-02.png](./tests/official-test-4-02.png) / [tests/official-test-4-03.png](./tests/official-test-4-03.png) / [tests/official-test-4-04.png](./tests/official-test-4-04.png) / [tests/official-test-4-05.png](./tests/official-test-4-05.png) / [tests/official-test-4-06.png](./tests/official-test-4-06.png) / [tests/official-test-4-07.png](./tests/official-test-4-07.png)：mmap/munmap 全部阶段。
 - [x] [tests/official-test-5.png](./tests/official-test-5.png)：页表复制与销毁自拟测试。
 - [x] [tests/self-test.md](./tests/self-test.md) 与 [tests/self-test.png](./tests/self-test.png)：边界测试。
 - [x] [reflection.md](./reflection.md)：Spec 审查发现与反思。
