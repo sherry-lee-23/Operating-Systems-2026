@@ -73,11 +73,21 @@
 
 **本组决策（学生填写，可使用 Mermaid 或文字箭头）：**
 
-> 在此填写。
+- UNUSED → RUNNABLE：`proc_alloc` 完成通用初始化，由 `proc_make_first` / `proc_fork` 置为 RUNNABLE。
+- RUNNABLE → RUNNING：`proc_scheduler` 选中并在切入前置 RUNNING；RUNNING → RUNNABLE：`proc_yield` 交回 `proc_sched`（时钟中断或主动让出）。
+- RUNNING → SLEEPING：`proc_sleep(space, lock)` 在持锁检查条件后原子入睡；SLEEPING → RUNNABLE：`proc_wakeup` / `proc_try_wakeup` 按 `sleep_space` 唤醒。
+- RUNNING → ZOMBIE：`proc_exit` 保存 `exit_code` 并发布僵尸；ZOMBIE → UNUSED：`proc_wait` 持子进程锁取走 pid/退出码后 `proc_free`。
+- 不能发生的调度选择：调度器选中非 RUNNABLE 的 PCB（尤其 ZOMBIE / SLEEPING，或正被另一 CPU 运行的 RUNNING），以及对 `cpu->proc == NULL` 执行 yield / 调度。
+- 每个 PCB 绑定唯一且已映射的 `KSTACK(i)`：`ctx.sp` 与 `trapframe.user_to_kern_sp` 都指向它；共享内核栈会在 `swtch` 后覆盖另一进程的调用帧和返回地址。
 
 **非法转换、失败现象与验证方法（学生填写）：**
 
-> 在此填写。
+- 非法转换：SLEEPING → RUNNING、ZOMBIE → RUNNING、UNUSED → RUNNING（必须经过 RUNNABLE）。
+- 失败现象：调度到 ZOMBIE 会让已 exit 的进程重新使用内核栈/ctx；
+  共享 KSTACK 时切回时返回地址被覆盖，表现为随机 panic 或跳飞到错误 PC。
+- 验证：在 `proc_scheduler` 切换前 `state == RUNNABLE`；
+  官方测试 2 的 level-1/2/3 输出计数为 1/2/4；
+  回收全部子进程后再次 `wait` 返回 `-1`。
 
 ### D2：fork/exit/wait
 
@@ -89,11 +99,17 @@
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+- fork 成功：父进程得到子进程 pid（>0），子进程返回 0；失败返回 -1。
+- 不能直接共享：用户私有的代码/堆/栈/mmap 物理页、trapframe、mmap 链表节点、内核栈与 ctx 都必须独立（页表用 `uvm_copy_pgtbl` 复制，mmap 链深拷贝）。
+- wait 三行：有僵尸 → 保存 pid/退出码，`user_addr != 0` 才写回，`proc_free` 后返回 pid；有子但未退出 → 以自己为等待对象 `proc_sleep` 阻塞，醒来重扫；没有子 → 返回 -1。
+- exit 后先保留 ZOMBIE：进程无法回收仍在使用的内核栈/ctx/trapframe，只能由父进程 wait 代为释放；父进程先退出时，其子进程（含 ZOMBIE）reparent 给永不退出的 `proczero` 回收。
 
 **资源归属、失败现象与验证方法（学生填写）：**
 
-> 在此填写。
+- 归属：pgtbl / tf / mmap / kstack 归 PCB 所有；exit 只发布 ZOMBIE 与 exit_code，不释放资源；wait 持子进程锁完成回收；reparent 只改 parent 指针，不搬移资源。
+- 锁序：统一“父锁 → 子锁”。wait 持父锁扫描、短暂取子锁读取状态并在持子锁时 `proc_free`；exit 先在自身锁内发布 ZOMBIE，释放自身锁后再取父锁调用 `proc_try_wakeup`；wakeup 内部自行获取目标锁，调用者不得预先持有目标锁，避免成环与重复加锁。
+- 失败现象：wait 永不返回（等待对象或唤醒时序错）、重复回收（double free）、子进程写坏父进程内存。
+- 验证：官方测试 3 子进程 `exit(1234)` 后父进程打印 good boy；`wait(0)` 不向零地址写回；父子改写同一用户变量互不影响（自测项）。
 
 ### D3：sleep/wakeup
 
@@ -105,11 +121,16 @@
 
 **本组决策（学生填写）：**
 
-> 在此填写。
+- `sleep_space` 是等待对象/资源标识：wait 用父进程 PCB 指针，`sys_sleep` 用系统时钟 `sys_timer` 的地址，sleeplock 用锁自身地址。
+- 错误时序三步：1. 检查条件失败（无僵尸/锁被占）；
+              2. 释放条件锁之后、真正置 SLEEPING 之前，另一 CPU 满足条件并调用 `proc_wakeup`；3. 唤醒先于入睡，之后再无人唤醒 → 丢失唤醒，永久阻塞。
+- 因此必须持条件锁进入 `proc_sleep`，由它原子完成“置 SLEEPING + 条件锁→进程锁交接 + `proc_sched`”；恢复运行后重新持有条件锁并循环重查条件，不能只睡一次。
 
 **丢失唤醒风险与验证方法（学生填写）：**
 
-> 在此填写。
+- 风险点：检查条件与置 SLEEPING 不在同一临界区；唤醒只改状态却不匹配 `sleep_space`；`sys_sleep` 在 tick 边界丢一次唤醒后未重查。
+- 失败现象：wait 永不返回、sleep 提前返回或永久睡死、sleeplock 等待者不再被唤醒。
+- 验证：官方测试 4 用 `timer_get_ticks()` 记录 sleep 前后差值 ≥ 请求 tick；wait 在“有子未退出”时进入 SLEEPING 而非 RUNNABLE 忙转；两进程争用同一 sleeplock，确认等待者阻塞且临界区互斥（自测项）。
 
 你可以让 AI 写状态切换代码，但必须用 D1–D3 审查：不能调度 ZOMBIE、不能让 exit 的进程自行释放仍在使用的上下文、不能在检查条件和进入睡眠之间丢失唤醒。
 
