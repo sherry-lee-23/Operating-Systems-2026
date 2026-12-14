@@ -174,8 +174,7 @@ uint64 sys_print_int()
 */
 uint64 sys_fork()
 {
-    // TODO(lab6 stage2): 调用 proc_fork
-    return (uint64)-1;
+    return (uint64)proc_fork();
 }
 
 /*
@@ -184,8 +183,10 @@ uint64 sys_fork()
 */
 uint64 sys_wait()
 {
-    // TODO(lab6 stage2): 调用 proc_wait
-    return (uint64)-1;
+    uint64 addr;
+
+    arg_uint64(0, &addr);
+    return (uint64)proc_wait(addr);
 }
 
 /*
@@ -195,8 +196,12 @@ uint64 sys_wait()
 */
 uint64 sys_exit()
 {
-    // TODO(lab6 stage2): 调用 proc_exit
-    return (uint64)-1;
+    uint32 exit_code;
+
+    arg_uint32(0, &exit_code);
+    proc_exit((int)exit_code);
+
+    return 0;
 }
 
 /*

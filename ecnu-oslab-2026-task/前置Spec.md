@@ -107,7 +107,7 @@
 **资源归属、失败现象与验证方法（学生填写）：**
 
 - 归属：pgtbl / tf / mmap / kstack 归 PCB 所有；exit 只发布 ZOMBIE 与 exit_code，不释放资源；wait 持子进程锁完成回收；reparent 只改 parent 指针，不搬移资源。
-- 锁序：统一“父锁 → 子锁”。wait 持父锁扫描、短暂取子锁读取状态并在持子锁时 `proc_free`；exit 先在自身锁内发布 ZOMBIE，释放自身锁后再取父锁调用 `proc_try_wakeup`；wakeup 内部自行获取目标锁，调用者不得预先持有目标锁，避免成环与重复加锁。
+- 锁序：统一“`wait_lk` → PCB 锁”，任何路径不得反向。wait 持 `wait_lk` 扫描、短暂取子锁读取状态并在持子锁时 `proc_free`，无僵尸时以父进程为等待对象执行 `proc_sleep(父, &wait_lk)`（`wait_lk` 与进程锁是两把不同的锁，由 `proc_sleep` 完成条件锁→进程锁交接）；exit 持 `wait_lk` 与自身锁发布 ZOMBIE 并 reparent，再在释放 `wait_lk` 前取父锁调用 `proc_try_wakeup`；wakeup 内部自行获取目标锁，调用者不得预先持有目标锁，避免成环与重复加锁。
 - 失败现象：wait 永不返回（等待对象或唤醒时序错）、重复回收（double free）、子进程写坏父进程内存。
 - 验证：官方测试 3 子进程 `exit(1234)` 后父进程打印 good boy；`wait(0)` 不向零地址写回；父子改写同一用户变量互不影响（自测项）。
 

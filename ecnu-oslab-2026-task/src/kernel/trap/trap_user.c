@@ -95,9 +95,12 @@ void trap_user_return()
     w_sepc(tf->user_to_kern_epc);
 
     // 回到U-mode, 并允许用户态响应中断
+    // 返回用户态的准备(切换页表/寄存器)期间必须关中断:
+    // sscratch 是按 CPU 保存的, 若在 user_return 中途被抢占并迁移到其他 CPU, sscratch 会丢失
     uint64 sstatus = r_sstatus();
     sstatus &= ~SSTATUS_SPP;
     sstatus |= SSTATUS_SPIE;
+    sstatus &= ~SSTATUS_SIE;
     w_sstatus(sstatus);
 
     // 下次进入user_vector时用来交换得到trapframe

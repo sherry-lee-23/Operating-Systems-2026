@@ -23,6 +23,9 @@ static proc_t *proczero;
 static int global_pid;
 static spinlock_t pid_lk;
 
+// 保护父子关系、wait 扫描与睡眠条件; 锁序: wait_lk -> PCB 锁
+static spinlock_t wait_lk;
+
 /* 获取一个pid */
 static int alloc_pid()
 {
@@ -52,6 +55,7 @@ void proc_init()
     }
 
     spinlock_init(&pid_lk, "pid_lk");
+    spinlock_init(&wait_lk, "wait_lk");
     global_pid = 1;
     proczero = NULL;
 }
@@ -225,8 +229,50 @@ void proc_make_first()
 */
 int proc_fork()
 {
-    // TODO(lab6 stage2): 复制当前进程
-    return -1;
+    proc_t *parent = myproc();
+    proc_t *child = proc_alloc();
+    if (child == NULL)
+        return -1;
+
+    child->parent = parent;
+    memmove(child->name, parent->name, sizeof(child->name));
+
+    // 子进程独立的 trapframe, 内容复制父进程
+    child->tf = (trapframe_t *)pmem_alloc(true);
+    assert(child->tf != 0, "proc_fork: no memory for trapframe");
+    memmove(child->tf, parent->tf, sizeof(trapframe_t));
+
+    // 子进程从 fork 系统调用之后继续执行, 并使用自己的内核栈
+    child->tf->user_to_kern_epc += 4;
+    child->tf->user_to_kern_sp = child->kstack + PGSIZE;
+
+    // 独立用户页表: 先建立 trampoline/trapframe 映射, 再复制全部用户页
+    child->pgtbl = proc_pgtbl_init((uint64)child->tf);
+    uvm_copy_pgtbl(parent->pgtbl, child->pgtbl, parent->heap_top,
+                   parent->ustack_npage, parent->mmap);
+
+    // mmap 链表节点需要深拷贝
+    mmap_region_t **tail = &child->mmap;
+    for (mmap_region_t *m = parent->mmap; m != NULL; m = m->next) {
+        mmap_region_t *node = mmap_region_alloc();
+        assert(node != NULL, "proc_fork: no mmap node");
+
+        node->begin = m->begin;
+        node->npages = m->npages;
+        node->next = NULL;
+        *tail = node;
+        tail = &node->next;
+    }
+
+    child->heap_base = parent->heap_base;
+    child->heap_top = parent->heap_top;
+    child->ustack_npage = parent->ustack_npage;
+
+    // fork 在子进程中返回 0
+    child->tf->a0 = 0;
+
+    spinlock_release(&child->lk);
+    return child->pid;
 }
 
 /*
@@ -251,9 +297,18 @@ void proc_yield()
     当父进程退出时, 让它的所有子进程认proczero为父
     因为proczero永不退出, 可以回收子进程的资源
 */
-static void __attribute__((unused)) proc_reparent(proc_t *parent)
+static void proc_reparent(proc_t *parent)
 {
+    for (int i = 0; i < N_PROC; i++) {
+        proc_t *q = &proc_list[i];
+        if (q == parent)
+            continue;
 
+        spinlock_acquire(&q->lk);
+        if (q->state != UNUSED && q->parent == parent)
+            q->parent = proczero;
+        spinlock_release(&q->lk);
+    }
 }
 
 /*
@@ -261,9 +316,13 @@ static void __attribute__((unused)) proc_reparent(proc_t *parent)
     由proc_exit调用
     tips: 调用者需要持有p的进程锁
 */
-static void __attribute__((unused)) proc_try_wakeup(proc_t *p)
+static void proc_try_wakeup(proc_t *p)
 {
-
+    // 调用者不得预先持有 p->lk
+    spinlock_acquire(&p->lk);
+    if (p->state == SLEEPING && p->sleep_space == p)
+        p->state = RUNNABLE;
+    spinlock_release(&p->lk);
 }
 
 /*
@@ -272,7 +331,28 @@ static void __attribute__((unused)) proc_try_wakeup(proc_t *p)
 */
 void proc_exit(int exit_code)
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_exit: no current proc");
 
+    spinlock_acquire(&wait_lk);
+    spinlock_acquire(&p->lk);
+
+    // 发布退出状态, 资源由父进程回收
+    p->exit_code = exit_code;
+    p->state = ZOMBIE;
+
+    // 子进程(包括已成 ZOMBIE 的)过继给 proczero
+    proc_reparent(p);
+
+    proc_t *parent = p->parent;
+    if (parent != NULL)
+        proc_try_wakeup(parent); // 内部获取父锁; 调用者只持有自身锁
+
+    // 调度期间一直持有自身锁, 父进程的 proc_free 会等待它
+    spinlock_release(&wait_lk);
+    proc_sched();
+
+    panic("proc_exit: proc_sched returned");
 }
 
 /*
@@ -283,8 +363,48 @@ void proc_exit(int exit_code)
 */
 int proc_wait(uint64 user_addr)
 {
-    // TODO(lab6 stage2): 等待并回收僵尸子进程
-    return -1;
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_wait: no current proc");
+
+    spinlock_acquire(&wait_lk);
+
+    for (;;) {
+        int have_child = 0;
+
+        for (int i = 0; i < N_PROC; i++) {
+            proc_t *q = &proc_list[i];
+            if (q == p)
+                continue;
+
+            spinlock_acquire(&q->lk);
+            if (q->parent == p) {
+                have_child = 1;
+                if (q->state == ZOMBIE) {
+                    int pid = q->pid;
+                    int code = q->exit_code;
+
+                    proc_free(q); // 调用者持有 q->lk
+                    spinlock_release(&q->lk);
+                    spinlock_release(&wait_lk);
+
+                    // wait(0) 合法: 表示不关心退出状态, 不向零地址写回
+                    if (user_addr != 0)
+                        uvm_copyout(p->pgtbl, user_addr, (uint64)&code, sizeof(int));
+
+                    return pid;
+                }
+            }
+            spinlock_release(&q->lk);
+        }
+
+        if (!have_child) {
+            spinlock_release(&wait_lk);
+            return -1;
+        }
+
+        // 有子进程但都未退出: 以自己为等待对象阻塞, 醒来重新扫描
+        proc_sleep(p, &wait_lk);
+    }
 }
 
 /*
@@ -293,7 +413,21 @@ int proc_wait(uint64 user_addr)
 */
 void proc_sleep(void *sleep_space, spinlock_t *lock)
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_sleep: no current proc");
 
+    // 在同一临界区内记录等待对象与睡眠状态
+    spinlock_acquire(&p->lk);
+    p->sleep_space = sleep_space;
+    p->state = SLEEPING;
+
+    // 条件锁 -> 进程锁交接: 进入调度前放下条件锁
+    spinlock_release(lock);
+    proc_sched();
+
+    // 被唤醒并重新调度后: 先放进程锁, 再重新持有条件锁并返回给调用者重查
+    spinlock_release(&p->lk);
+    spinlock_acquire(lock);
 }
 
 /*
@@ -302,7 +436,14 @@ void proc_sleep(void *sleep_space, spinlock_t *lock)
 */
 void proc_wakeup(void *sleep_space)
 {
+    for (int i = 0; i < N_PROC; i++) {
+        proc_t *p = &proc_list[i];
 
+        spinlock_acquire(&p->lk);
+        if (p->state == SLEEPING && p->sleep_space == sleep_space)
+            p->state = RUNNABLE;
+        spinlock_release(&p->lk);
+    }
 }
 
 /* 
