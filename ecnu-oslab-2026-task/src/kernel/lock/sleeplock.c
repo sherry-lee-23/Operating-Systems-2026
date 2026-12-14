@@ -10,7 +10,7 @@ void sleeplock_init(sleeplock_t *lk, char *name)
 // 检查当前进程是否持有睡眠锁
 bool sleeplock_holding(sleeplock_t *lk)
 {
-
+    return lk->locked && lk->pid == myproc()->pid;
 }
 
 // 当前进程尝试获取睡眠锁, 失败进入睡眠状态

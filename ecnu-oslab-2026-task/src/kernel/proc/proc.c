@@ -37,13 +37,23 @@ static int alloc_pid()
 /* 释放进程锁 + trap_user_return */
 static void proc_return()
 {
-
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_return: no current proc");
+    spinlock_release(&p->lk);
+    trap_user_return();
 }
 
 /* 进程模块初始化 */
 void proc_init()
-{    
+{
+    for (int i = 0; i < N_PROC; i++) {
+        spinlock_init(&proc_list[i].lk, "proc");
+        proc_list[i].state = UNUSED;
+    }
 
+    spinlock_init(&pid_lk, "pid_lk");
+    global_pid = 1;
+    proczero = NULL;
 }
 
 /* 
@@ -52,7 +62,39 @@ void proc_init()
 */
 proc_t *proc_alloc()
 {
+    for (int i = 0; i < N_PROC; i++) {
+        proc_t *p = &proc_list[i];
 
+        spinlock_acquire(&p->lk);
+        if (p->state != UNUSED) {
+            spinlock_release(&p->lk);
+            continue;
+        }
+
+        // 通用初始化: 清零共享字段与资源指针
+        p->pid = alloc_pid();
+        p->name[0] = '\0';
+        p->parent = NULL;
+        p->exit_code = 0;
+        p->sleep_space = NULL;
+
+        p->pgtbl = NULL;
+        p->heap_top = 0;
+        p->heap_base = 0;
+        p->ustack_npage = 0;
+        p->mmap = NULL;
+        p->tf = NULL;
+
+        // 内核栈由 kvm_init 预映射, 每个PCB独占一个KSTACK(i)
+        p->kstack = KSTACK(i);
+        p->ctx.ra = (uint64)proc_return;
+        p->ctx.sp = p->kstack + PGSIZE;
+
+        p->state = RUNNABLE;
+        return p; // 返回时带锁, 由调用者完成剩余初始化后解锁
+    }
+
+    return NULL;
 }
 
 /* 
@@ -61,7 +103,30 @@ proc_t *proc_alloc()
 */
 void proc_free(proc_t *p)
 {
+    if (p->pgtbl != NULL) {
+        // uvm_destroy_pgtbl 会一并释放映射在 TRAPFRAME 的 trapframe 页
+        uvm_destroy_pgtbl(p->pgtbl);
+    } else if (p->tf != NULL) {
+        pmem_free((uint64)p->tf, true);
+    }
 
+    while (p->mmap != NULL) {
+        mmap_region_t *next = p->mmap->next;
+        mmap_region_free(p->mmap);
+        p->mmap = next;
+    }
+
+    p->pgtbl = NULL;
+    p->tf = NULL;
+    p->parent = NULL;
+    p->exit_code = 0;
+    p->sleep_space = NULL;
+    p->heap_top = 0;
+    p->heap_base = 0;
+    p->ustack_npage = 0;
+
+    // 内核栈由 kvm_init 一次性建立, 不随进程回收
+    p->state = UNUSED;
 }
 
 /* 
@@ -160,7 +225,8 @@ void proc_make_first()
 */
 int proc_fork()
 {
-
+    // TODO(lab6 stage2): 复制当前进程
+    return -1;
 }
 
 /*
@@ -169,14 +235,23 @@ int proc_fork()
 */
 void proc_yield()
 {
+    proc_t *p = myproc();
+    if (p == NULL)
+        return;
 
+    spinlock_acquire(&p->lk);
+    if (p->state == RUNNING) {
+        p->state = RUNNABLE;
+        proc_sched();
+    }
+    spinlock_release(&p->lk);
 }
 
 /*
     当父进程退出时, 让它的所有子进程认proczero为父
     因为proczero永不退出, 可以回收子进程的资源
 */
-static void proc_reparent(proc_t *parent)
+static void __attribute__((unused)) proc_reparent(proc_t *parent)
 {
 
 }
@@ -186,7 +261,7 @@ static void proc_reparent(proc_t *parent)
     由proc_exit调用
     tips: 调用者需要持有p的进程锁
 */
-static void proc_try_wakeup(proc_t *p)
+static void __attribute__((unused)) proc_try_wakeup(proc_t *p)
 {
 
 }
@@ -208,7 +283,8 @@ void proc_exit(int exit_code)
 */
 int proc_wait(uint64 user_addr)
 {
-
+    // TODO(lab6 stage2): 等待并回收僵尸子进程
+    return -1;
 }
 
 /*
@@ -235,7 +311,13 @@ void proc_wakeup(void *sleep_space)
 */
 void proc_sched()
 {
+    proc_t *p = myproc();
+    assert(p != NULL, "proc_sched: no current proc");
+    assert(spinlock_holding(&p->lk), "proc_sched: proc lock not held");
+    assert(p->state != RUNNING, "proc_sched: state is still RUNNING");
 
+    // 切回调度器; 再次被调度时此函数返回, 且当前进程锁仍被持有
+    swtch(&p->ctx, &mycpu()->ctx);
 }
 
 /* 
@@ -244,5 +326,25 @@ void proc_sched()
 */
 void proc_scheduler()
 {
+    cpu_t *cpu = mycpu();
 
+    for (;;) {
+        intr_on();
+
+        for (int i = 0; i < N_PROC; i++) {
+            proc_t *p = &proc_list[i];
+
+            spinlock_acquire(&p->lk);
+            if (p->state == RUNNABLE) {
+                p->state = RUNNING;
+                cpu->proc = p;
+
+                // 切入进程; 进程通过 proc_sched 切回后, 锁由调度器释放
+                swtch(&cpu->ctx, &p->ctx);
+
+                cpu->proc = NULL;
+            }
+            spinlock_release(&p->lk);
+        }
+    }
 }

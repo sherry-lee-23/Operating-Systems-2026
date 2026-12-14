@@ -144,7 +144,13 @@ uint64 sys_munmap()
 */
 uint64 sys_print_str()
 {
+    char buf[STR_MAXLEN + 1];
 
+    arg_str(0, buf, STR_MAXLEN);
+    buf[STR_MAXLEN] = '\0';
+    printf("%s", buf);
+
+    return 0;
 }
 
 /*
@@ -154,7 +160,12 @@ uint64 sys_print_str()
 */
 uint64 sys_print_int()
 {
+    uint32 num;
 
+    arg_uint32(0, &num);
+    printf("%d", (int)num);
+
+    return 0;
 }
 
 /*
@@ -163,7 +174,8 @@ uint64 sys_print_int()
 */
 uint64 sys_fork()
 {
-
+    // TODO(lab6 stage2): 调用 proc_fork
+    return (uint64)-1;
 }
 
 /*
@@ -172,7 +184,8 @@ uint64 sys_fork()
 */
 uint64 sys_wait()
 {
-
+    // TODO(lab6 stage2): 调用 proc_wait
+    return (uint64)-1;
 }
 
 /*
@@ -182,7 +195,8 @@ uint64 sys_wait()
 */
 uint64 sys_exit()
 {
-
+    // TODO(lab6 stage2): 调用 proc_exit
+    return (uint64)-1;
 }
 
 /*
@@ -192,7 +206,8 @@ uint64 sys_exit()
 */
 uint64 sys_sleep()
 {
-
+    // TODO(lab6 stage3): 调用 timer_wait
+    return (uint64)-1;
 }
 
 /*
@@ -200,5 +215,5 @@ uint64 sys_sleep()
 */
 uint64 sys_getpid()
 {
-
+    return myproc()->pid;
 }

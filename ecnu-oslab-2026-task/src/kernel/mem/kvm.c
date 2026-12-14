@@ -101,12 +101,13 @@ void kvm_init()
                 TRAMPOLINE, (uint64)trampoline,
                 PGSIZE, PTE_R | PTE_X);
 
-    // 为0号进程分配一页物理内存作为内核栈, 映射到 KSTACK(0)
-    // TODO(lab6): 为 N_PROC 个进程分别建立独立的内核栈映射
-    void *kstack = pmem_alloc(true);
-    vm_mappages(kernel_pgtbl,
-                KSTACK(0), (uint64)kstack,
-                PGSIZE, PTE_R | PTE_W);
+    // 为每个进程分配独立的内核栈, 映射到各自的 KSTACK(i)
+    for (int i = 0; i < N_PROC; i++) {
+        void *kstack = pmem_alloc(true);
+        vm_mappages(kernel_pgtbl,
+                    KSTACK(i), (uint64)kstack,
+                    PGSIZE, PTE_R | PTE_W);
+    }
 }
 
 // 每个CPU都需要调用, 从不使用页表切换到使用内核页表

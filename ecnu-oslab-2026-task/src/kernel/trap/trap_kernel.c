@@ -1,4 +1,5 @@
 #include "mod.h"
+#include "../proc/method.h"
 
 // 中断信息
 char *interrupt_info[16] = {
@@ -114,6 +115,10 @@ void trap_kernel_handler()
             panic("trap_kernel_handler");
         }
     }
+
+    // 中断处理中可能发生调度, CSR 现场可能已被其他进程改写, 返回前恢复本次进入时的值
+    w_sepc(sepc);
+    w_sstatus(sstatus);
 }
 
 // 外设中断处理 (基于PLIC，lab-3只需要识别和处理UART中断)
@@ -143,4 +148,7 @@ void timer_interrupt_handler()
     // 宣布 S-mode 软件中断处理完成
     // 在 trap.S 里面有对应的两条命令, 去找找
     w_sip(r_sip() & ~2);
+
+    // 时钟中断后让当前进程交出CPU; 调度器/空进程阶段不会触发
+    proc_yield();
 }

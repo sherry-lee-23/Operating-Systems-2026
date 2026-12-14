@@ -2,38 +2,6 @@
 
 // 跳转表: 系统调用号 -> 系统调用服务函数
 static uint64 (*syscalls[])(void) = {
-    [SYS_copyin] sys_copyin,
-    [SYS_copyout] sys_copyout,
-    [SYS_copyinstr] sys_copyinstr,
-    [SYS_brk] sys_brk,
-    [SYS_mmap] sys_mmap,
-    [SYS_munmap] sys_munmap,
-};
-
-// 基于系统调用表的请求跳转
-void syscall()
-{
-    proc_t *p = myproc();
-
-    int sys_num = p->tf->a7;
-    if (sys_num < 0 || sys_num > SYS_MAX_NUM || syscalls[sys_num] == NULL) {
-        printf("unknown syscall %d from pid = %d\n", sys_num, p->pid);
-        panic("syscall");
-    } else {
-        p->tf->a0 = syscalls[sys_num]();
-    }
-}
-
-/*
-    其他用于读取传入参数的函数
-    参数分为两种,第一种是数据本身,第二种是指针
-    第一种使用tf->ax传递
-    第二种使用uvm_copyin 和 uvm_copyinstr 进行传递
-*/
-#include "mod.h"
-
-// 跳转表: 系统调用号 -> 系统调用服务函数
-static uint64 (*syscalls[])(void) = {
     [SYS_brk] sys_brk,
     [SYS_mmap] sys_mmap,
     [SYS_munmap] sys_munmap,
