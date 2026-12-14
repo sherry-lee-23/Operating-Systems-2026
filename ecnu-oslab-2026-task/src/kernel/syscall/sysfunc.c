@@ -1,76 +1,5 @@
 #include "mod.h"
-
-/* 测试用: sys_copyin 允许一次接收的最大元素数 */
-#define SYS_COPYIN_MAX 64
-
-/*
-    测试: 从用户空间传入一个int类型的数组
-    uint64 addr 数组起始地址
-    uint32 len  元素数量
-    成功返回0
-*/
-uint64 sys_copyin()
-{
-    uint64 addr;
-    uint32 len;
-    arg_uint64(0, &addr);
-    arg_uint32(1, &len);
-
-    if (len > SYS_COPYIN_MAX) {
-        printf("sys_copyin: too many elements (%d)\n", (int)len);
-        return (uint64)-1;
-    }
-
-    int kbuf[SYS_COPYIN_MAX];
-    proc_t *p = myproc();
-    uvm_copyin(p->pgtbl, (uint64)kbuf, addr, len * sizeof(int));
-
-    printf("sys_copyin: ");
-    for (uint32 i = 0; i < len; i++)
-        printf("%d ", kbuf[i]);
-    printf("\n");
-
-    return 0;
-}
-
-/*
-    测试: 向用户空间传出一个int类型的数组
-    uint64 addr 数组起始地址
-    成功返回拷贝的元素数量
-*/
-uint64 sys_copyout()
-{
-    uint64 addr;
-    arg_uint64(0, &addr);
-
-    int kbuf[5] = {1, 2, 3, 4, 5};
-    proc_t *p = myproc();
-    uvm_copyout(p->pgtbl, addr, (uint64)kbuf, sizeof(kbuf));
-
-    return 5;
-}
-
-/*
-    测试: 从用户空间传入一个字符串
-    uint64 addr 字符串起始地址
-    成功返回0
-*/
-uint64 sys_copyinstr()
-{
-    uint64 addr;
-    arg_uint64(0, &addr);
-
-    // uvm_copyin_str 最多写 maxlen 字节且不补写 buf[maxlen],
-    // 因此留一个字节由调用方补终止符
-    char buf[STR_MAXLEN + 1];
-    proc_t *p = myproc();
-    uvm_copyin_str(p->pgtbl, (uint64)buf, addr, STR_MAXLEN);
-    buf[STR_MAXLEN] = 0;
-
-    printf("sys_copyinstr: %s\n", buf);
-
-    return 0;
-}
+#include "../proc/method.h"
 
 /*
     用户堆空间伸缩
@@ -206,4 +135,70 @@ uint64 sys_munmap()
     printf("\n");
 
     return 0;
+}
+
+/*
+    打印一个字符串
+    char *str
+    成功返回0
+*/
+uint64 sys_print_str()
+{
+
+}
+
+/*
+    打印一个32位整数
+    int num
+    成功返回0
+*/
+uint64 sys_print_int()
+{
+
+}
+
+/*
+    进程复制
+    返回子进程的pid
+*/
+uint64 sys_fork()
+{
+
+}
+
+/*
+    等待子进程退出
+    uint64 addr_exit_state
+*/
+uint64 sys_wait()
+{
+
+}
+
+/*
+    进程退出
+    int exit_code
+    不返回
+*/
+uint64 sys_exit()
+{
+
+}
+
+/*
+    让进程睡眠一段时间
+    uint32 ntick (1个tick大约0.1秒)
+    成功返回0
+*/
+uint64 sys_sleep()
+{
+
+}
+
+/*
+    返回当前进程的pid
+*/
+uint64 sys_getpid()
+{
+
 }

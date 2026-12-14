@@ -1,5 +1,4 @@
 #include "mod.h"
-#include "../../user/syscall_num.h"
 
 // in trampoline.S
 extern char trampoline[];  // 内核和用户切换的代码
@@ -41,15 +40,7 @@ void trap_user_handler()
         }
     } else if (scause == 8) {
         // 系统调用: Environment call from U-mode
-        uint64 num = tf->a7;
-
-        if (num == SYS_helloworld) {
-            // SYS_helloworld 未登记在 syscall 跳转表中(编号0), 保留为 Lab4 兼容分支
-            printf("proczero: hello world\n");
-            tf->a0 = 0;
-        } else {
-            syscall();
-        }
+        syscall();
 
         // 跳过引发异常的ecall指令
         tf->user_to_kern_epc += 4;

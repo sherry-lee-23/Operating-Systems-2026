@@ -78,7 +78,7 @@ void vm_unmappages(pgtbl_t pgtbl, uint64 va, uint64 len, bool freeit)
     }
 }
 
-// 完成UART、CLINT、PLIC、内核代码区、内核数据区、可分配区域的页表映射
+// 完成UART、CLINT、PLIC、内核代码区、内核数据区、可分配区域、trampoline、内核栈的页表映射
 // 相当于部分填充kernel_pgtbl
 void kvm_init()
 {
@@ -102,6 +102,7 @@ void kvm_init()
                 PGSIZE, PTE_R | PTE_X);
 
     // 为0号进程分配一页物理内存作为内核栈, 映射到 KSTACK(0)
+    // TODO(lab6): 为 N_PROC 个进程分别建立独立的内核栈映射
     void *kstack = pmem_alloc(true);
     vm_mappages(kernel_pgtbl,
                 KSTACK(0), (uint64)kstack,
@@ -153,3 +154,4 @@ void vm_print(pgtbl_t pgtbl)
         }
     }
 }
+

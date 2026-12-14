@@ -24,6 +24,9 @@ void main()
         // mmap_region_node 仓库只需初始化一次, 且必须早于任何节点申请
         mmap_init();
 
+        // 进程资源仓库初始化, 必须在任何CPU进入调度器前完成
+        proc_init();
+
         __sync_synchronize();
         boot_ready = 1;
     } else {
@@ -38,9 +41,12 @@ void main()
     trap_kernel_inithart();
     printf("cpu %d: trap enabled\n", mycpuid());
 
-    // 创建并启动第一个用户进程(只需在CPU0上做)
+    // 创建第一个用户进程(只需在CPU0上做)
     if (mycpuid() == 0)
         proc_make_first();
+
+    // 每个CPU进入调度器, 正常情况下永不返回
+    proc_scheduler();
 
     while (1)
         asm volatile("wfi");
